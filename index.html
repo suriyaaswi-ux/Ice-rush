@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#071b35">
+<title>ICE RUSH</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#071b35;color:#eafaff;font-family:monospace;touch-action:none}
+#game{display:block;width:100vw;height:100vh;image-rendering:pixelated;background:#9de8f5}
+#hud{position:absolute;inset:10px 12px auto;display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none;text-shadow:2px 2px #173b61;font-weight:bold}
+.pill{background:#082849cc;border:2px solid #d5fbff;padding:7px 10px;font-size:14px}
+#brand{font-size:clamp(22px,6vw,34px);letter-spacing:3px;color:#fff}
+#overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#061a30a8}
+.panel{width:min(88vw,390px);text-align:center;background:#0a3153;border:4px solid #c8f7ff;box-shadow:8px 8px #052039;padding:22px 18px}
+h1{margin:0 0 8px;font-size:clamp(32px,9vw,48px);letter-spacing:4px;color:#fff;text-shadow:4px 4px #168bb4}
+.panel p{line-height:1.5;color:#c9f4ff;font-size:14px}
+button{font: bold 17px monospace;color:#08233e;background:#bdf6ff;border:0;border-bottom:5px solid #4a9bb6;padding:13px 25px;min-width:150px}
+button:active{transform:translateY(3px);border-bottom-width:2px}
+#controls{position:absolute;bottom:14px;left:0;right:0;display:flex;justify-content:space-between;padding:0 18px;pointer-events:none}
+.pad{display:grid;grid-template-columns:58px 58px 58px;grid-template-rows:48px 48px;gap:5px;pointer-events:auto}
+.pad button{min-width:0;padding:0;font-size:21px;background:#d9fbffdd;border:2px solid #fff;border-bottom:4px solid #559bb1;border-radius:5px}
+.pad .up{grid-column:2;grid-row:1}.pad .left{grid-column:1;grid-row:2}.pad .down{grid-column:2;grid-row:2}.pad .right{grid-column:3;grid-row:2}
+#hint{position:absolute;bottom:125px;left:0;right:0;text-align:center;font-size:11px;color:#efffff;text-shadow:2px 2px #123b5a;pointer-events:none}
+@media (min-width:700px){#controls{max-width:560px;margin:auto}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud"><div><div id="brand">ICE RUSH</div><div class="pill">SCORE <span id="score">0</span></div></div><div class="pill">BEST <span id="best">0</span><br>❄ <span id="coins">0</span></div></div>
+<div id="hint">SWIPE OR USE ARROWS • UP = JUMP • DOWN = DUCK</div>
+<div id="controls">
+ <div class="pad">
+  <button class="up" data-move="up">▲</button><button class="left" data-move="left">◀</button><button class="down" data-move="down">▼</button><button class="right" data-move="right">▶</button>
+ </div>
+</div>
+<div id="overlay"><div class="panel"><h1>ICE RUSH</h1><p>SKATE THE FROZEN TRAIL!<br>Switch lanes, jump over ice chunks<br>and duck under snow branches.<br><br>Collect snowflakes. Don't crash!</p><button id="start">START GAME</button></div></div>
+<script>
+(()=>{
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const scoreEl=document.getElementById('score'),bestEl=document.getElementById('best'),coinsEl=document.getElementById('coins'),overlay=document.getElementById('overlay'),startBtn=document.getElementById('start');
+let W=360,H=640,dpr=1,playing=false,last=0,elapsed=0,score=0,coins=0,speed=250,spawn=0,items=[],particles=[],lane=1,playerY=0,jumpV=0,duck=0,flash=0;
+let best=0;try{best=+(localStorage.getItem('icerushbest')||0)}catch(e){}
+bestEl.textContent=best;
+const lanes=[.25,.5,.75];
+function resize(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;canvas.width=Math.floor(W*dpr);canvas.height=Math.floor(H*dpr);ctx.setTransform(dpr,0,0,dpr,0,0)}
+addEventListener('resize',resize);resize();
+function rect(x,y,w,h,c){ctx.fillStyle=c;ctx.fillRect(Math.round(x),Math.round(y),Math.round(w),Math.round(h))}
+function text(t,x,y,size,color='#fff',align='center'){ctx.fillStyle=color;ctx.font=`bold ${size}px monospace`;ctx.textAlign=align;ctx.fillText(t,x,y)}
+function drawScene(dt){
+ rect(0,0,W,H,'#9de8f5');
+ // distant snowy mountains
+ for(let i=0;i<7;i++){let x=(i*W/5-(elapsed*12)% (W/5));ctx.fillStyle=i%2?'#eaffff':'#d2f7ff';ctx.beginPath();ctx.moveTo(x-60,H*.36);ctx.lineTo(x+15,H*.13+(i%3)*18);ctx.lineTo(x+95,H*.36);ctx.fill()}
+ rect(0,H*.34,W,H*.66,'#eafcff');
+ // frozen track perspective
+ ctx.fillStyle='#8bd8e8';ctx.beginPath();ctx.moveTo(W*.13,H*.34);ctx.lineTo(W*.87,H*.34);ctx.lineTo(W*1.08,H);ctx.lineTo(-W*.08,H);ctx.fill();
+ ctx.fillStyle='#c8f3f8';ctx.beginPath();ctx.moveTo(W*.18,H*.34);ctx.lineTo(W*.82,H*.34);ctx.lineTo(W*.96,H);ctx.lineTo(W*.04,H);ctx.fill();
+ // lane markers
+ for(let j=0;j<2;j++){let x=W*(.39+j*.22);for(let y=H*.39+(elapsed*speed*.55)%70;y<H;y+=70){rect(x,y,3,28,'#83cbdc')}}
+ // side snow banks and trees
+ for(let i=0;i<9;i++){let y=((i*91+elapsed*speed*.7)%(H+100))-35;let side=i%2?W*.06:W*.94;rect(side-5,y+12,10,25,'#795b4b');ctx.fillStyle='#fff';ctx.beginPath();ctx.moveTo(side,y-18);ctx.lineTo(side-22,y+18);ctx.lineTo(side+22,y+18);ctx.fill();ctx.fillStyle='#54aebc';ctx.beginPath();ctx.moveTo(side,y-8);ctx.lineTo(side-17,y+22);ctx.lineTo(side+17,y+22);ctx.fill()}
+}
+function drawSkater(x,y,ducking=false){
+ ctx.save();ctx.translate(x,y);
+ // shadow
+ rect(-19,24,38,7,'#6ab7c6');
+ // skates
+ rect(-17,ducking?10:15,15,5,'#23445d');rect(3,ducking?10:15,15,5,'#23445d');rect(-19,ducking?15:20,18,3,'#fff');rect(1,ducking?15:20,18,3,'#fff');
+ // body
+ rect(-12,-12,24,27,'#e84f5c');rect(-15,-8,5,17,'#f6c88f');rect(10,-8,5,17,'#f6c88f');
+ rect(-10,-27,20,17,'#f3c48c');rect(-12,-30,24,7,'#244d70');rect(-8,-37,17,9,'#e84f5c');
+ rect(-5,-20,3,3,'#18334a');rect(5,-20,3,3,'#18334a');rect(-3,-13,8,2,'#9a3e42');
+ ctx.restore();
+}
+function spawnItem(){
+ const laneIdx=Math.floor(Math.random()*3),r=Math.random();
+ let type=r<.48?'rock':r<.75?'branch':'flake';
+ items.push({lane:laneIdx,y:-45,type,hit:false});
+}
+function move(dir){if(!playing)return;if(dir==='left')lane=Math.max(0,lane-1);if(dir==='right')lane=Math.min(2,lane+1);if(dir==='up'&&playerY===0)jumpV=-520;if(dir==='down')duck=.55}
+function endGame(){playing=false;flash=.25;try{if(score>best){best=score;localStorage.setItem('icerushbest',best)}}catch(e){}bestEl.textContent=best;overlay.style.display='flex';overlay.querySelector('h1').textContent='WIPEOUT!';overlay.querySelector('p').innerHTML=`SCORE: ${score}<br>SNOWFLAKES: ${coins}<br><br>Try again and beat your best!`;startBtn.textContent='PLAY AGAIN'}
+function update(dt){
+ elapsed+=dt;score=Math.floor(elapsed*10);speed=Math.min(520,250+elapsed*5);spawn-=dt;
+ if(spawn<=0){spawnItem();spawn=Math.max(.48,1.05-elapsed*.008)}
+ if(jumpV||playerY<0){playerY+=jumpV*dt;jumpV+=1300*dt;if(playerY>0){playerY=0;jumpV=0}}
+ duck=Math.max(0,duck-dt);
+ for(const it of items){it.y+=speed*dt;if(!it.hit&&it.y>H*.78-25&&it.y<H*.78+28&&it.lane===lane){if(it.type==='flake'){it.hit=true;coins++;}else if(playerY<-24&&it.type==='rock'){it.hit=true;}else if(duck>0&&it.type==='branch'){it.hit=true;}else{endGame();return}}}
+ items=items.filter(i=>i.y<H+60&&!i.hit);
+ scoreEl.textContent=score;coinsEl.textContent=coins;
+}
+function drawItems(){
+ for(const it of items){let x=W*lanes[it.lane],y=it.y,s=Math.max(.65,y/H);
+ if(it.type==='rock'){rect(x-15*s,y-13*s,30*s,27*s,'#527d91');rect(x-9*s,y-20*s,16*s,9*s,'#b8e5ed');rect(x-7*s,y-5*s,5*s,5*s,'#d9faff')}
+ else if(it.type==='branch'){rect(x-25*s,y-6*s,50*s,10*s,'#805a42');rect(x-19*s,y-13*s,8*s,9*s,'#fff');rect(x+11*s,y-13*s,8*s,9*s,'#fff')}
+ else{text('❄',x,y+8*s,28*s,'#fff')}
+ }
+}
+function frame(t){if(!playing)return;let dt=Math.min(.035,(t-last)/1000||0);last=t;update(dt);drawScene(dt);drawItems();let px=W*lanes[lane],py=H*.78+playerY;drawSkater(px,py,duck>0);requestAnimationFrame(frame)}
+function start(){items=[];elapsed=0;score=0;coins=0;speed=250;spawn=.6;lane=1;playerY=0;jumpV=0;duck=0;playing=true;overlay.style.display='none';last=performance.now();requestAnimationFrame(frame)}
+startBtn.addEventListener('click',start);
+document.querySelectorAll('[data-move]').forEach(b=>b.addEventListener('pointerdown',e=>{e.preventDefault();move(b.dataset.move)}));
+let sx=0,sy=0;canvas.addEventListener('pointerdown',e=>{sx=e.clientX;sy=e.clientY});
+canvas.addEventListener('pointerup',e=>{let dx=e.clientX-sx,dy=e.clientY-sy;if(Math.max(Math.abs(dx),Math.abs(dy))<18)return;if(Math.abs(dx)>Math.abs(dy))move(dx<0?'left':'right');else move(dy<0?'up':'down')});
+addEventListener('keydown',e=>{const map={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down',a:'left',d:'right',w:'up',s:'down'};if(map[e.key]){e.preventDefault();move(map[e.key])}});
+drawScene(0);drawSkater(W/2,H*.78);
+})();
+</script>
+</body></html>
